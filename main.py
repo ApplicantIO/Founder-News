@@ -1,21 +1,25 @@
 """
-main.py — V2 Orchestrator (daily message bilan state management)
+main.py — V2 Orchestrator
 
 Pipeline:
-1. State load (today's message_id?)
-2. Reader: 50+ kanal → raw posts
-3. Filter: Groq relevance + hashtags
-4. Dedup: Groq similarity grouping
-5. Summarizer: Gemini O'zbek qisqacha
-6. Formatter: Markdown dzen style
-7. Poster: send new yoki edit existing
-8. State save (new message_id)
+1. State load  → bugungi message_id bormi?
+2. Reader      → kanallardan postlar
+3. Filter      → Groq relevance + mavzular
+4. Dedup       → o'xshash yangiliklar birlashtirish
+5. Summarizer  → Gemini O'zbek summary
+6. Formatter   → dzen style, list[str] qaytaradi
+7. Poster      → edit (bugun) yoki yangi (kun boshi)
+8. State save  → message_id saqlash
+
+Edit qoidasi:
+- 00:00 da yangi message (sana bilan)
+- Kun davomida → bugungi message edit + yangiliklar qo'shiladi
+- 4096 dan oshsa → majburiy ikkinchi post
 """
 
 import asyncio
 import os
 import sys
-import json
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(__file__))
@@ -37,13 +41,13 @@ async def main():
     print("🚀 Telegram News Agent V2 — Daily Digest")
     print("=" * 60 + "\n")
 
-    # 1️⃣ State load
+    # 1️⃣ State
     state = await load_state()
     is_new = await is_new_day(state)
     print(f"📊 State: {state}")
-    print(f"{'🆕 NEW DAY' if is_new else '📝 EDIT TODAY'}\n")
+    print(f"{'🆕 YANGI KUN — yangi message' if is_new else '📝 BUGUN — edit qilinadi'}\n")
 
-    # 2️⃣ Kanallarni load
+    # 2️⃣ Kanallar
     try:
         channels = load_channels("channels.json")
     except FileNotFoundError:
@@ -56,51 +60,53 @@ async def main():
 
     print(f"📋 {len(channels)} ta kanal\n")
 
-    # 3️⃣ Reader: postlarni o'qi
+    # 3️⃣ Reader
     raw_posts = await read_all_channels(channels)
     if not raw_posts:
         print("⚠️  Yangilik topilmadi")
         return
-
     print(f"📥 Raw posts: {len(raw_posts)}\n")
 
-    # 4️⃣ Filter: Groq relevance
+    # 4️⃣ Filter
     filtered = filter_posts(raw_posts)
     print(f"✅ Filtered: {len(filtered)}\n")
+    if not filtered:
+        print("⚠️  Relevant yangilik topilmadi")
+        return
 
-    # 5️⃣ Dedup: similarity grouping
+    # 5️⃣ Dedup
     deduped = dedup_posts(filtered)
     print(f"🔗 Deduplicated: {len(deduped)}\n")
 
-    # 6️⃣ Summarizer: O'zbek qisqacha
+    # 6️⃣ Summarizer
     summarized = await summarize_posts(deduped)
-    print(f"📝 Summarized\n")
+    print(f"📝 Summarized: {len(summarized)}\n")
 
-    # 7️⃣ Formatter: dzen style
-    final_text = format_digest(summarized)
-    if not final_text:
+    # 7️⃣ Formatter → list[str]
+    messages = format_digest(summarized)
+    if not messages:
         print("⚠️  Format bo'sh")
         return
+    print(f"📄 {len(messages)} ta message qism ({sum(len(m) for m in messages)} chars jami)\n")
 
-    print(f"📄 Formatted ({len(final_text)} chars)\n")
-
-    # 8️⃣ Poster: send/edit dengan state
-    # Yangi kun bo'lsa message_id = None (yangi message yuborish)
+    # 8️⃣ Poster
+    # Yangi kun → message_id=None (yangi post)
+    # Bugun    → message_id=N (edit)
     msg_id = None if is_new else state.get("message_id")
-    new_msg_id = await post_or_update(final_text, message_id=msg_id)
+    first_msg_id = await post_or_update(messages, message_id=msg_id)
 
-    if new_msg_id:
-        # Save state dengan date diupdate ke hari ini
+    # 9️⃣ State save
+    if first_msg_id:
         today = datetime.now().strftime("%Y-%m-%d")
         new_state = {
             "date": today,
-            "message_id": new_msg_id,
-            "news_count": len(summarized)
+            "message_id": first_msg_id,
+            "news_count": len(summarized),
         }
         await save_state(new_state)
-        print(f"\n✅ State saved: {new_state}")
+        print(f"\n✅ State saqlandi: {new_state}")
     else:
-        print("\n❌ Post gagal")
+        print("\n❌ Post yuborishda xatolik")
 
     print("\n" + "=" * 60)
     print("✅ Pipeline tugadi")
