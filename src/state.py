@@ -17,7 +17,7 @@ async def load_state() -> dict:
 
     if not token or not repo:
         print("⚠️  GH_TOKEN_CUSTOM yoki GH_REPO yo'q")
-        return {"date": datetime.utcnow().strftime("%Y-%m-%d"), "message_id": None, "news_count": 0}
+        return {"date": datetime.now().strftime("%Y-%m-%d"), "message_id": None, "news_count": 0}
 
     url = f"https://api.github.com/repos/{repo}/contents/state.json"
     headers = {"Authorization": f"token {token}", "Accept": "application/vnd.github.v3+json"}
@@ -26,7 +26,7 @@ async def load_state() -> dict:
         async with aiohttp.ClientSession() as session:
             async with session.get(url, headers=headers) as resp:
                 if resp.status == 404:
-                    default = {"date": datetime.utcnow().strftime("%Y-%m-%d"), "message_id": None, "news_count": 0}
+                    default = {"date": datetime.now().strftime("%Y-%m-%d"), "message_id": None, "news_count": 0}
                     print(f"ℹ️  state.json topilmadi, default: {default}")
                     return default
                 data = await resp.json()
@@ -36,7 +36,7 @@ async def load_state() -> dict:
                 return state
     except Exception as e:
         print(f"⚠️  State load error: {e}")
-        return {"date": datetime.utcnow().strftime("%Y-%m-%d"), "message_id": None, "news_count": 0}
+        return {"date": datetime.now().strftime("%Y-%m-%d"), "message_id": None, "news_count": 0}
 
 
 async def save_state(state: dict) -> bool:
@@ -84,7 +84,7 @@ async def save_state(state: dict) -> bool:
 
 async def is_new_day(state: dict) -> bool:
     """Yangi kun bo'lsa True."""
-    today = datetime.utcnow().strftime("%Y-%m-%d")
+    today = datetime.now().strftime("%Y-%m-%d")
     state_date = state.get("date", today)
     is_new = state_date != today
     return is_new

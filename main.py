@@ -90,7 +90,7 @@ async def main():
 
     if new_msg_id:
         # Save state dengan date diupdate ke hari ini
-        today = datetime.utcnow().strftime("%Y-%m-%d")
+        today = datetime.now().strftime("%Y-%m-%d")
         new_state = {
             "date": today,
             "message_id": new_msg_id,

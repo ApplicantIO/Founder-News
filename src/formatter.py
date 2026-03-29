@@ -1,12 +1,12 @@
 """
-formatter.py — Yangilikni dzen-style minimal telegram format qilish
+formatter.py — Minimal dzen-style telegram format (siqilgan)
 """
 
 from datetime import datetime
 
 
 def format_digest(posts: list[dict], date_str: str = None) -> str:
-    """Posts'ni minimal telegram message qilish."""
+    """Posts'ni minimal dzen-style message qilish."""
     if not posts:
         return ""
 
@@ -18,45 +18,49 @@ def format_digest(posts: list[dict], date_str: str = None) -> str:
         month = months[today.month]
         date_str = f"{today.day}-{month}, {today.year}"
 
-    lines = [f"📰 {date_str}\n"]
+    lines = [date_str, ""]  # Date + empty line
 
-    for i, post in enumerate(posts, 1):
-        # Summary yoki text'dan qisqacha
-        summary = post.get("summary") or post.get("text", "")[:100]
+    for post in posts:
+        # Summary (required)
+        summary = post.get("summary", "")
+        if not summary:
+            summary = post.get("text", "")[:100]
+        
         if not summary:
             continue
-            
+
+        # Add summary
+        lines.append(summary.strip())
+
+        # Sources [channelname] [channelname]
         sources = post.get("sources", [])
+        if sources:
+            source_links = []
+            for src in sources:
+                channel = src.get("channel", "")
+                link = src.get("link", "")
+                if channel and link:
+                    # Clean channel name
+                    channel_clean = channel.lstrip("@")
+                    source_links.append(f"[{channel_clean}]({link})")
+            
+            if source_links:
+                lines.append(" ".join(source_links))
+
+        # Hashtags #hashtag #hashtag
         hashtags = post.get("hashtags", [])
-
-        # Qisqacha
-        lines.append(f"{summary}")
-
-        # Source links markdown format [channel](link)
-        source_links = []
-        for src in sources:
-            channel = src.get("channel", "")
-            link = src.get("link", "")
-            if channel and link:
-                # @channel'ni name sifatida ishlatamiz
-                channel_display = channel.lstrip("@") if channel.startswith("@") else channel
-                source_links.append(f"[{channel_display}]({link})")
-
-        if source_links:
-            lines.append(" ".join(source_links))
-
-        # Hashtags
         if hashtags:
             tag_list = []
             for h in hashtags:
-                # # qo'shish agar yo'q bo'lsa
-                if h.startswith("#"):
-                    tag_list.append(h)
-                else:
+                if not h.startswith("#"):
                     tag_list.append(f"#{h}")
+                else:
+                    tag_list.append(h)
+            
             if tag_list:
-                lines.append(" ".join(tag_list))
+                lines.append(" ".join(tag_list[:3]))  # Max 3 hashtags
 
-        lines.append("")  # Boʻsh satr
+        # Empty line between posts
+        lines.append("")
 
     return "\n".join(lines).strip()

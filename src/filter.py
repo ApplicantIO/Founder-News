@@ -1,10 +1,10 @@
 """
 filter.py — Groq bilan relevance score + hashtag detection.
-V2 architecture: minimal filtering before summarizer.
 """
 
 import json
 import os
+import re
 from groq import Groq
 
 
@@ -16,45 +16,51 @@ def filter_posts(posts: list[dict]) -> list[dict]:
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
         print("❌ GROQ_API_KEY topilmadi!")
-        # Return all posts anyway
+        # Return all posts anyway with defaults
         for p in posts:
             p["score"] = 5
             p["hashtags"] = ["#news"]
         return posts
 
     client = Groq(api_key=api_key)
-    posts_text = "\n".join([f"[{i}] {p['channel']}: {p['text'][:150]}" for i, p in enumerate(posts)])
+    
+    # Short summaries for efficiency
+    posts_text = "\n".join([f"[{i}] @{p['channel'].lstrip('@')}: {p['text'][:100]}" for i, p in enumerate(posts)])
 
-    prompt = f"""
-Quyidagi Telegram post'larini tahlil qil. Founder, startup, AI, investment haqidami?
+    prompt = f"""Tahlil qil: Founder, startup, AI, investment relevantmi?
 
 {posts_text}
 
-NATIJA (FAQAT JSON, HECH QA'P MARKDOWN):
-{{
-  "results": [
-    {{"index": 0, "relevant": true, "score": 8, "hashtags": ["#startup", "#funding"]}}
-  ]
-}}
-
-relevant: true/false
-score: 1-10
-hashtags: 1-3 ta (#startup #funding #ai #product #market #legal #team)
-"""
+JSON natija (HECHNARSA emas, FAQAT JSON):
+{{"results": [{{"index": 0, "relevant": true, "score": 8, "hashtags": ["#startup"]}}]}}"""
 
     try:
         message = client.chat.completions.create(
             model="llama-3.3-70b-versatile",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.2,
-            max_tokens=1024,
+            max_tokens=512,
         )
 
         raw = message.choices[0].message.content.strip()
-        if raw.startswith("```"):
-            raw = raw.split("```")[1].strip()
+        
+        # Clean JSON
+        if not raw:
+            raise ValueError("Empty response from Groq")
+        
+        # Try removing markdown code blocks
+        if "```" in raw:
+            parts = raw.split("```")
+            raw = parts[1] if len(parts) > 1 else raw
             if raw.startswith("json"):
-                raw = raw[4:].strip()
+                raw = raw[4:]
+        
+        raw = raw.strip()
+        
+        # Extract JSON if wrapped in text
+        json_match = re.search(r'\{.*\}', raw, re.DOTALL)
+        if json_match:
+            raw = json_match.group(0)
 
         data = json.loads(raw)
         results = data.get("results", [])
@@ -62,17 +68,28 @@ hashtags: 1-3 ta (#startup #funding #ai #product #market #legal #team)
         filtered = []
         for result in results:
             idx = result.get("index")
-            if 0 <= idx < len(posts) and result.get("relevant"):
+            if isinstance(idx, int) and 0 <= idx < len(posts) and result.get("relevant"):
                 post = posts[idx].copy()
                 post["score"] = result.get("score", 5)
-                post["hashtags"] = result.get("hashtags", [])
+                hashtags = result.get("hashtags", [])
+                # Ensure hashtags are strings
+                post["hashtags"] = [str(h) for h in (hashtags if isinstance(hashtags, list) else [])]
                 filtered.append(post)
 
-        print(f"✅ Filter: {len(posts)} postdan {len(filtered)} ta relevant")
+        print(f"✅ Filter: {len(posts)} → {len(filtered)} relevant")
         return filtered
 
+    except json.JSONDecodeError as e:
+        print(f"⚠️  Filter JSON error: {e}")
+        # Fallback: return all posts as relevant
+        for p in posts:
+            p["score"] = 5
+            p["hashtags"] = ["#news"]
+        return posts
+    
     except Exception as e:
-        print(f"⚠️  Filter xatoligi: {e}, barchasini relevant deb qaytarish...")
+        print(f"⚠️  Filter error: {e}")
+        # Return all posts as fallback
         for p in posts:
             p["score"] = 5
             p["hashtags"] = ["#news"]

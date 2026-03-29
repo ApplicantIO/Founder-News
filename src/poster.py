@@ -11,7 +11,7 @@ async def post_or_update(text: str, message_id: int = None) -> int:
     Yangi jo'natish yoki tahrirlash.
     message_id = None → yangi xabar jo'natish
     message_id = N → message N'ni tahrirlash
-    Returns: message_id (tahrirlash'da shunga o'xshash bo'ladi)
+    Returns: message_id (\tahrirlash'da shunga o'xshash bo'ladi)
     """
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TARGET_CHANNEL_ID")
@@ -20,7 +20,14 @@ async def post_or_update(text: str, message_id: int = None) -> int:
         print("⚠️  TELEGRAM_BOT_TOKEN yoki TARGET_CHANNEL_ID yo'q")
         return None
 
-    chat_id = int(chat_id)
+    # Handle both @channelname and numeric IDs
+    try:
+        # Try to convert to int (numeric ID)
+        chat_id_param = int(chat_id)
+    except ValueError:
+        # Keep as string (@channelname format)
+        chat_id_param = chat_id
+
     async with aiohttp.ClientSession() as session:
         base_url = f"https://api.telegram.org/bot{token}"
 
@@ -28,7 +35,7 @@ async def post_or_update(text: str, message_id: int = None) -> int:
             # Tahrirlash
             url = f"{base_url}/editMessageText"
             payload = {
-                "chat_id": chat_id,
+                "chat_id": chat_id_param,
                 "message_id": message_id,
                 "text": text,
                 "parse_mode": "Markdown",
@@ -38,7 +45,7 @@ async def post_or_update(text: str, message_id: int = None) -> int:
             # Yangi jo'natish
             url = f"{base_url}/sendMessage"
             payload = {
-                "chat_id": chat_id,
+                "chat_id": chat_id_param,
                 "text": text,
                 "parse_mode": "Markdown",
             }
