@@ -4,14 +4,48 @@ poster.py — Yangilikni Telegram kanal'ga jo'natish yoki tahrirlash (state bila
 
 import aiohttp
 import os
+import re
+
+
+def escape_md(text: str) -> str:
+    """MarkdownV2 uchun maxsus belgilarni escape qiladi."""
+    # [ ] ( ) ni escape qilmaymiz — ular link sintaksisi uchun kerak
+    special = r"\_*~`>#+=|{}.!-"
+    return re.sub(f"([{re.escape(special)}])", r"\\\1", text)
+
+
+def prepare_for_markdownv2(text: str) -> str:
+    """
+    formatter.py chiqishini MarkdownV2 ga moslashtiradi.
+    [channelname](link) formatini saqlab, boshqa belgilarni escape qiladi.
+    """
+    # [text](url) linklar — alohida qayta yig'amiz
+    link_pattern = re.compile(r'\[([^\]]+)\]\(([^)]+)\)')
+    result = []
+    last_end = 0
+
+    for match in link_pattern.finditer(text):
+        # Linkdan oldingi matnni escape qilamiz
+        before = text[last_end:match.start()]
+        result.append(escape_md(before))
+
+        # Linkni o'zimiz yasaymiz (link_text va url alohida)
+        link_text = escape_md(match.group(1))
+        url = match.group(2)  # URL escape qilinmaydi
+        result.append(f"[{link_text}]({url})")
+        last_end = match.end()
+
+    # Qolgan matnni escape qilamiz
+    result.append(escape_md(text[last_end:]))
+    return "".join(result)
 
 
 async def post_or_update(text: str, message_id: int = None) -> int:
     """
     Yangi jo'natish yoki tahrirlash.
     message_id = None → yangi xabar jo'natish
-    message_id = N → message N'ni tahrirlash
-    Returns: message_id (\tahrirlash'da shunga o'xshash bo'ladi)
+    message_id = N    → message N'ni tahrirlash
+    Returns: message_id
     """
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TARGET_CHANNEL_ID")
@@ -20,34 +54,33 @@ async def post_or_update(text: str, message_id: int = None) -> int:
         print("⚠️  TELEGRAM_BOT_TOKEN yoki TARGET_CHANNEL_ID yo'q")
         return None
 
-    # Handle both @channelname and numeric IDs
     try:
-        # Try to convert to int (numeric ID)
         chat_id_param = int(chat_id)
     except ValueError:
-        # Keep as string (@channelname format)
         chat_id_param = chat_id
+
+    safe_text = prepare_for_markdownv2(text)
 
     async with aiohttp.ClientSession() as session:
         base_url = f"https://api.telegram.org/bot{token}"
 
         if message_id:
-            # Tahrirlash
             url = f"{base_url}/editMessageText"
             payload = {
                 "chat_id": chat_id_param,
                 "message_id": message_id,
-                "text": text,
-                "parse_mode": "Markdown",
+                "text": safe_text,
+                "parse_mode": "MarkdownV2",
+                "disable_web_page_preview": True,
             }
             print(f"✏️  Tahrirlash: message {message_id}")
         else:
-            # Yangi jo'natish
             url = f"{base_url}/sendMessage"
             payload = {
                 "chat_id": chat_id_param,
-                "text": text,
-                "parse_mode": "Markdown",
+                "text": safe_text,
+                "parse_mode": "MarkdownV2",
+                "disable_web_page_preview": True,
             }
             print("📤 Yangi xabar jo'natish")
 

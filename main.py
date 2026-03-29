@@ -85,7 +85,8 @@ async def main():
     print(f"📄 Formatted ({len(final_text)} chars)\n")
 
     # 8️⃣ Poster: send/edit dengan state
-    msg_id = state.get("message_id")
+    # Yangi kun bo'lsa message_id = None (yangi message yuborish)
+    msg_id = None if is_new else state.get("message_id")
     new_msg_id = await post_or_update(final_text, message_id=msg_id)
 
     if new_msg_id:

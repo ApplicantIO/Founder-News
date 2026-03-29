@@ -55,15 +55,14 @@ O'ZBEK QISQACHA:"""
                     summary = response.text.strip()[:150]
                     post["summary"] = summary
                     print(f"✅ Gemini: {text[:30]}... → {summary[:40]}...")
-                    continue  # Success, next post
                 except Exception as e:
-                    print(f"⚠️  Gemini error: {str(e)[:50]}... → Groq fallback")
-                    # Fall through to Groq
-                    break  # Exit Gemini loop, try Groq for all
+                    print(f"⚠️  Gemini error (post skip): {str(e)[:60]}")
+                    post["summary"] = ""  # Groq loop quyida to'ldiradi
 
-            # If all posts got Gemini summaries, return early
-            if all("summary" in p for p in posts):
+            # Gemini yaxshi ishlagan bo'lsa qaytarish
+            if all(p.get("summary") for p in posts):
                 return posts
+            print("⚠️  Ba'zi postlar Gemini'dan summary olmadi → Groq to'ldiradi")
 
     # TRY 2: GROQ (fallback)
     if HAS_GROQ:
