@@ -1,0 +1,36 @@
+name: 🤖 Bot Commands Polling
+
+on:
+  schedule:
+    # Har 5 daqiqada ishga tushadi (GitHub Actions minimum = 5 min)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5  # 4 daqiqa polling + 1 daqiqa buffer
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Poll bot commands
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GH_TOKEN_CUSTOM: ${{ secrets.GH_TOKEN_CUSTOM }}
+          GH_REPO: ${{ secrets.GH_REPO }}
+          ADMIN_USER_ID: ${{ secrets.ADMIN_USER_ID }}
+        run: python run_poll.py
+
+      - name: Pull latest channels.json (if updated by bot)
+        run: git pull --rebase || true
