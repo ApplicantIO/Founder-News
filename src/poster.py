@@ -1,115 +1,60 @@
 """
-poster.py — Filtrlangan postlarni Telegram kanaliga digest sifatida yuboradi.
-Telegram Bot API (aiohttp orqali, hech qanday kutubxona kerak emas).
+poster.py — Yangilikni Telegram kanal'ga jo'natish yoki tahrirlash (state bilan)
 """
 
-import asyncio
-import os
-from datetime import datetime, timezone, timedelta
-
 import aiohttp
+import os
 
 
-# Toshkent timezone (+5)
-TZ_OFFSET = timedelta(hours=5)
+async def post_or_update(text: str, message_id: int = None) -> int:
+    """
+    Yangi jo'natish yoki tahrirlash.
+    message_id = None → yangi xabar jo'natish
+    message_id = N → message N'ni tahrirlash
+    Returns: message_id (tahrirlash'da shunga o'xshash bo'ladi)
+    """
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat_id = os.environ.get("TARGET_CHANNEL_ID")
 
-# Digest bo'sh bo'lsa ham xabar yuboriladimi?
-SEND_EMPTY_DIGEST = os.getenv("SEND_EMPTY_DIGEST", "false").lower() == "true"
-
-# Telegram API
-TELEGRAM_API = "https://api.telegram.org/bot{token}/{method}"
-
-
-def format_digest(selected: list[dict]) -> str | None:
-    """Digest matnini formatlaydi. Bo'sh bo'lsa None qaytaradi."""
-    if not selected and not SEND_EMPTY_DIGEST:
+    if not token or not chat_id:
+        print("⚠️  TELEGRAM_BOT_TOKEN yoki TARGET_CHANNEL_ID yo'q")
         return None
 
-    now = datetime.now(timezone.utc) + TZ_OFFSET
-    time_str = now.strftime("%d.%m.%Y | %H:%M")
-
-    lines = [f"🗞 <b>Founder Digest</b> — {time_str}\n"]
-
-    if not selected:
-        lines.append("📭 Bu davrda founder uchun yangilik topilmadi.")
-    else:
-        for item in selected:
-            channel = item.get("channel", "")
-            summary = item.get("summary", "").strip()
-            link = item.get("link", "")
-            score = item.get("score", "")
-
-            lines.append(
-                f"🔹 <b>{channel}</b>\n"
-                f"{summary}\n"
-                f'<a href="{link}">→ Original post</a>\n'
-            )
-
-    lines.append(f"\n<i>#{len(selected)} ta yangilik | @your_channel_tag</i>")
-    return "\n".join(lines)
-
-
-async def send_message(token: str, chat_id: str, text: str) -> bool:
-    """Telegram'ga xabar yuboradi."""
-    url = TELEGRAM_API.format(token=token, method="sendMessage")
-
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True,
-    }
-
+    chat_id = int(chat_id)
     async with aiohttp.ClientSession() as session:
-        async with session.post(url, json=payload) as resp:
-            data = await resp.json()
+        base_url = f"https://api.telegram.org/bot{token}"
 
-            if data.get("ok"):
-                print(f"✅ Digest yuborildi → {chat_id}")
-                return True
-            else:
-                print(f"❌ Telegram xatoligi: {data.get('description')}")
-                return False
+        if message_id:
+            # Tahrirlash
+            url = f"{base_url}/editMessageText"
+            payload = {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "parse_mode": "Markdown",
+            }
+            print(f"✏️  Tahrirlash: message {message_id}")
+        else:
+            # Yangi jo'natish
+            url = f"{base_url}/sendMessage"
+            payload = {
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": "Markdown",
+            }
+            print("📤 Yangi xabar jo'natish")
 
-
-async def post_digest(selected: list[dict]) -> bool:
-    """To'liq digest post flow."""
-    token = os.environ["TELEGRAM_BOT_TOKEN"]
-    chat_id = os.environ["TARGET_CHANNEL_ID"]
-
-    text = format_digest(selected)
-
-    if text is None:
-        print("ℹ️  Yangilik topilmadi, digest yuborilmadi")
-        return False
-
-    # Telegram 4096 belgi limitini hisobga olib split qilish
-    if len(text) <= 4096:
-        return await send_message(token, chat_id, text)
-
-    # Uzun bo'lsa ikkiga bo'lib yuborish
-    print("ℹ️  Digest uzun, ikki qismga bo'linmoqda...")
-    mid = len(selected) // 2
-    part1 = format_digest(selected[:mid]) or ""
-    part2 = format_digest(selected[mid:]) or ""
-
-    ok1 = await send_message(token, chat_id, part1 + "\n<i>(1/2)</i>")
-    await asyncio.sleep(1)
-    ok2 = await send_message(token, chat_id, part2 + "\n<i>(2/2)</i>")
-    return ok1 and ok2
-
-
-if __name__ == "__main__":
-    # Test
-    from dotenv import load_dotenv
-    load_dotenv()
-
-    test_selected = [
-        {
-            "channel": "@techcrunch",
-            "link": "https://t.me/techcrunch/123",
-            "summary": "OpenAI $6.6B investitsiya oldi. Sam Altman bu mablag'ni compute va research uchun ishlatishlarini aytdi.",
-            "score": 9,
-        }
-    ]
-    asyncio.run(post_digest(test_selected))
+        try:
+            async with session.post(url, json=payload) as resp:
+                data = await resp.json()
+                if data.get("ok"):
+                    new_msg_id = data["result"]["message_id"]
+                    print(f"✅ Muvaffaq: message_id={new_msg_id}")
+                    return new_msg_id
+                else:
+                    error = data.get("description", "Unknown error")
+                    print(f"❌ Xatolik: {error}")
+                    return None
+        except Exception as e:
+            print(f"❌ Network error: {e}")
+            return None

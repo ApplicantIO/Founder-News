@@ -1,129 +1,79 @@
 """
-filter.py — Gemini Flash 2.0 orqali postlarni filter va summarize qiladi.
-Barcha postlar BITTA API call'da yuboriladi (rate limit himoyasi).
+filter.py — Groq bilan relevance score + hashtag detection.
+V2 architecture: minimal filtering before summarizer.
 """
 
 import json
 import os
-import google.generativeai as genai
+from groq import Groq
 
 
-# Sozlamalar
-RELEVANCE_THRESHOLD = int(os.getenv("RELEVANCE_THRESHOLD", "6"))  # 1-10
-MAX_POSTS_TO_FILTER = int(os.getenv("MAX_POSTS_TO_FILTER", "80"))  # Token limit uchun
-
-
-SYSTEM_PROMPT = """Sen tajribali startup media kuratorisan.
-Vazifang: founder, CEO, product builder uchun eng muhim yangiliklar tanlash.
-
-QOIDALAR:
-- Faqat quyidagi mavzulardagi postlarni tanlaysan:
-  * Startup, venture capital, funding rounds
-  * AI va texnologiya yangiliklari
-  * Product launch, pivot, shutdown
-  * Founder hikoyalari, intervyu, darslar
-  * Bozor trendlari, raqobat tahlili
-  * O'zbekiston va Markaziy Osiyo tech ekotizimi
-
-- TANLAMAYDIGAN postlar:
-  * Reklama va promotion
-  * Sport, siyosat, ko'ngilochar
-  * Kanalga subscribe qilish so'rovlari
-  * Tugallanmagan yoki mazmunsiz postlar
-
-CHIQISH FORMATI (faqat JSON, hech qanday markdown yoki izoh yo'q):
-{
-  "selected": [
-    {
-      "channel": "@kanalnom",
-      "link": "https://t.me/...",
-      "summary": "2-3 jumlada aniq va qisqa xulosa. Eng muhim faktlar.",
-      "score": 8
-    }
-  ]
-}
-
-Agar mos post bo'lmasa: {"selected": []}"""
-
-
-def build_user_prompt(posts: list[dict]) -> str:
-    """Postlardan Gemini uchun prompt yasaydi."""
-    lines = [f"Quyidagi {len(posts)} ta postni tahlil qil:\n"]
-
-    for i, post in enumerate(posts[:MAX_POSTS_TO_FILTER], 1):
-        lines.append(
-            f"[{i}] Kanal: {post['channel']}\n"
-            f"Link: {post['link']}\n"
-            f"Matn: {post['text'][:600]}\n"
-            f"---"
-        )
-
-    lines.append(f"\nFaqat score >= {RELEVANCE_THRESHOLD} bo'lganlarni qaytar.")
-    return "\n".join(lines)
-
-
-def filter_and_summarize(posts: list[dict]) -> list[dict]:
-    """Gemini Flash bilan postlarni filter + summarize qiladi."""
+def filter_posts(posts: list[dict]) -> list[dict]:
+    """Groq bilan postlarni relevance + hashtag qiladi."""
     if not posts:
-        print("⚠️  Filter: post yo'q, o'tkazib yuborildi")
         return []
 
-    api_key = os.environ["GEMINI_API_KEY"]
-    genai.configure(api_key=api_key)
+    api_key = os.environ.get("GROQ_API_KEY")
+    if not api_key:
+        print("❌ GROQ_API_KEY topilmadi!")
+        # Return all posts anyway
+        for p in posts:
+            p["score"] = 5
+            p["hashtags"] = ["#news"]
+        return posts
 
-    model = genai.GenerativeModel(
-        model_name="gemini-2.0-flash",
-        system_instruction=SYSTEM_PROMPT,
-    )
+    client = Groq(api_key=api_key)
+    posts_text = "\n".join([f"[{i}] {p['channel']}: {p['text'][:150]}" for i, p in enumerate(posts)])
 
-    user_prompt = build_user_prompt(posts)
+    prompt = f"""
+Quyidagi Telegram post'larini tahlil qil. Founder, startup, AI, investment haqidami?
 
-    print(f"🤖 Gemini'ga {min(len(posts), MAX_POSTS_TO_FILTER)} ta post yuborilmoqda...")
+{posts_text}
+
+NATIJA (FAQAT JSON, HECH QA'P MARKDOWN):
+{{
+  "results": [
+    {{"index": 0, "relevant": true, "score": 8, "hashtags": ["#startup", "#funding"]}}
+  ]
+}}
+
+relevant: true/false
+score: 1-10
+hashtags: 1-3 ta (#startup #funding #ai #product #market #legal #team)
+"""
 
     try:
-        response = model.generate_content(
-            user_prompt,
-            generation_config=genai.GenerationConfig(
-                temperature=0.2,       # Deterministik natija
-                max_output_tokens=4096,
-            ),
+        message = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.2,
+            max_tokens=1024,
         )
 
-        raw = response.text.strip()
-
-        # JSON tozalash (ba'zan ```json ... ``` keladi)
+        raw = message.choices[0].message.content.strip()
         if raw.startswith("```"):
-            raw = raw.split("```")[1]
+            raw = raw.split("```")[1].strip()
             if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip()
+                raw = raw[4:].strip()
 
         data = json.loads(raw)
-        selected = data.get("selected", [])
+        results = data.get("results", [])
 
-        print(f"✅ Gemini: {len(posts)} postdan {len(selected)} ta tanlandi\n")
-        return selected
+        filtered = []
+        for result in results:
+            idx = result.get("index")
+            if 0 <= idx < len(posts) and result.get("relevant"):
+                post = posts[idx].copy()
+                post["score"] = result.get("score", 5)
+                post["hashtags"] = result.get("hashtags", [])
+                filtered.append(post)
 
-    except json.JSONDecodeError as e:
-        print(f"❌ Gemini JSON parse xatoligi: {e}")
-        print(f"Raw response: {response.text[:300]}")
-        return []
+        print(f"✅ Filter: {len(posts)} postdan {len(filtered)} ta relevant")
+        return filtered
+
     except Exception as e:
-        print(f"❌ Gemini xatoligi: {e}")
-        return []
-
-
-if __name__ == "__main__":
-    # Test
-    from dotenv import load_dotenv
-    load_dotenv()
-
-    test_posts = [
-        {
-            "channel": "@test",
-            "link": "https://t.me/test/1",
-            "text": "OpenAI just raised $6.6B at $157B valuation. This is the largest VC round in history. Sam Altman said they plan to use funds for compute and research.",
-        }
-    ]
-    result = filter_and_summarize(test_posts)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+        print(f"⚠️  Filter xatoligi: {e}, barchasini relevant deb qaytarish...")
+        for p in posts:
+            p["score"] = 5
+            p["hashtags"] = ["#news"]
+        return posts
